@@ -1,0 +1,6 @@
+.godot/
+/build/
+/docs/
+/prototype/
+/campus-planning.zip
+export_credentials.cfg

@@ -1,0 +1,10 @@
+[gd_scene load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://campus.gd" id="1_app"]
+
+[node name="Campus" type="VBoxContainer"]
+offset_left = 40.0
+offset_top = 30.0
+offset_right = 940.0
+offset_bottom = 610.0
+script = ExtResource("1_app")
