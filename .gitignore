@@ -1,6 +1,10 @@
 .godot/
 /build/
-/docs/
 /prototype/
 /campus-planning.zip
 export_credentials.cfg
+
+/docs/*
+!/docs/.gdignore
+!/docs/spawn.png
+!/docs/spoon.png
