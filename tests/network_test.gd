@@ -102,9 +102,9 @@ func _process(_delta: float) -> bool:
     else:
         match step:
             0:
-                if 1 in l.members:
+                if 1 in l.members and session.clock.minute>450:
                     session.perform("join")
-                    session.wish = Vector2(-.49,-.87)
+                    session.wish = Places.plane(Places.spawn(1)).direction_to(Places.POINTS.usb[0])
                     advance()
             1,7,13:
                 if Places.near(session.people[session.my_id].position,"usb",-.48):
@@ -131,7 +131,7 @@ func _process(_delta: float) -> bool:
                 if l.round_id == (2 if step==6 else 3):
                     assert(not l.completed and l.drive==0 and not l.powered)
                     session.perform("join")
-                    session.wish = Vector2(-.49,-.87)
+                    session.wish = Places.plane(Places.spawn(1)).direction_to(Places.POINTS.usb[0])
                     advance()
             8:
                 if l.drive==session.my_id and Places.near(session.people[session.my_id].position,"console"):

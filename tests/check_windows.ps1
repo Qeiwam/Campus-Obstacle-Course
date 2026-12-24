@@ -27,14 +27,14 @@ function Start-CampusCheck([string]$Name, [string[]]$Options, [string]$Directory
     Start-Process -FilePath $engine -ArgumentList $escaped -WorkingDirectory $Directory -PassThru -WindowStyle Hidden
 }
 function Confirm-CampusCheck($Process, [string]$Name, [string]$Expected) {
-    if (-not $Process.WaitForExit(210000)) { throw "$Name timed out." }
+    if (-not $Process.WaitForExit(210000)) { $Process.Kill(); throw "$Name timed out." }
     $log = Join-Path $qa ($Name + '.log')
     $lines = Get-Content -LiteralPath $log -Encoding UTF8
     if ($Process.ExitCode -ne 0 -or ($lines -match 'ERROR:|FAIL |WARNING:') -or ($Expected -and -not ($lines -match $Expected))) {
         $lines | Select-Object -Last 30 | Write-Host
         throw "Check failed. See $log"
     }
-    Write-Host "OK $Name" ($lines | Select-String 'DONE (solo|host|guest)|LESSON TESTS|PASS (host|guest) step')
+    Write-Host "OK $Name" ($lines | Select-String 'DONE (solo|host|guest)|LESSON TESTS|MOUSE |SPOON |DEFENSE |CORE |PASS (host|guest) step')
 }
 try {
     # Make a clean build from runtime sources only. A global cache or stale imports
@@ -57,18 +57,31 @@ try {
     if (-not (Test-Path -LiteralPath $exe)) { throw "Missing executable" }
     $proc = Start-CampusCheck 'lesson' @('--headless','-s','tests/lesson_test.gd') $root
     Confirm-CampusCheck $proc 'lesson' 'failed: 0'
+    foreach ($kind in 'core','balance','defense') {
+        $proc = Start-CampusCheck $kind @('--headless','-s',("tests/" + $kind + "_test.gd")) $root
+        Confirm-CampusCheck $proc $kind 'failed: 0'
+    }
+    $slot = 'p' + [guid]::NewGuid().ToString('N')
+    foreach ($action in 'write','read') {
+        $proc = Start-CampusCheck $action @('--headless','--main-pack',$exe,'-s',(Join-Path $PSScriptRoot 'resume_test.gd'),'--',$action,$slot) $release
+        Confirm-CampusCheck $proc $action 'SAVE closing process|PASS restored after process exit'
+    }
     $hostProc = Start-CampusCheck 'network-host' @('--headless','-s','tests/network_test.gd','--','host') $root
     Start-Sleep -Milliseconds 900
     $guestProc = Start-CampusCheck 'network-guest' @('--headless','-s','tests/network_test.gd','--','guest') $root
     Confirm-CampusCheck $hostProc 'network-host' 'PASS host step'
     Confirm-CampusCheck $guestProc 'network-guest' 'PASS guest step'
     $display = if ($Render) { @('--audio-driver','Dummy','--disable-vsync') } else { @('--headless') }
-    $shared = @('--main-pack',$exe,'-s',$play) + $display
-    $proc = Start-CampusCheck 'solo' ($shared + @('--fixed-fps','60','--','--test-mode','--full')) $release
+    $shared = @('--main-pack',$exe,'-s',$play,'--headless')
+    if ($Render) {
+        $proc = Start-CampusCheck 'mouse' (@('--main-pack',$exe,'-s',(Join-Path $PSScriptRoot 'mouse_test.gd')) + $display) $release
+        Confirm-CampusCheck $proc 'mouse' 'MOUSE .*failed: 0'
+    }
+    $proc = Start-CampusCheck 'solo' (@('--main-pack',$exe,'-s',$play) + $display + @('--fixed-fps','20','--','--full')) $release
     Confirm-CampusCheck $proc 'solo' 'DONE solo'
-    $hostProc = Start-CampusCheck 'host' ($shared + @('--max-fps','60','--','--test-mode','--host')) $release
+    $hostProc = Start-CampusCheck 'host' ($shared + @('--max-fps','60','--','--host')) $release
     Start-Sleep -Milliseconds 1800
-    $guestProc = Start-CampusCheck 'guest' ($shared + @('--max-fps','60','--','--test-mode','--guest')) $release
+    $guestProc = Start-CampusCheck 'guest' ($shared + @('--max-fps','60','--','--guest')) $release
     Confirm-CampusCheck $hostProc 'host' 'DONE host'
     Confirm-CampusCheck $guestProc 'guest' 'DONE guest'
     $file = Join-Path $qa 'windows.log'

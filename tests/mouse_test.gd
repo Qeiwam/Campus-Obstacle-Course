@@ -59,6 +59,7 @@ func spin(direction: int):
 
 func exercise():
     campus=load("res://campus.tscn").instantiate()
+    campus.store.path=""
     root.add_child(campus)
     await frames(8)
     lock_check("main menu",false)
@@ -85,6 +86,33 @@ func exercise():
     Input.mouse_mode=Input.MOUSE_MODE_VISIBLE
     await frames(3)
     lock_check("repair external release",true)
+    await press(KEY_TAB)
+    lock_check("phone release",false)
+    await press(KEY_TAB)
+    lock_check("back from phone",true)
+    campus.runner.start(campus,"meal")
+    await frames(4)
+    lock_check("food selection",false)
+    await press(KEY_E)
+    lock_check("spatula captured",true)
+    var y: float=campus.yaw
+    var m:=InputEventMouseMotion.new()
+    m.screen_relative=Vector2(120,0)
+    campus.runner.active.intro=0
+    root.push_input(m,true)
+    verify(campus.yaw==y and campus.runner.active.input_push>0,"mouse steers spoon only")
+    await press(KEY_ESCAPE)
+    lock_check("challenge pause",false)
+    await press(KEY_Q)
+    lock_check("challenge exit",true)
+    await spin(1)
+    campus.runner.start(campus,"defense")
+    await frames(3)
+    lock_check("defense",false)
+    await press(KEY_1)
+    await press(KEY_ESCAPE)
+    await press(KEY_Q)
+    lock_check("defense exit",true)
     await press(KEY_ESCAPE)
     campus.dispatch("disconnect")
     await frames(3)

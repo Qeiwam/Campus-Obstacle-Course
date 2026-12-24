@@ -15,8 +15,6 @@ const EXAM = [
 var obtained := {}
 var interval_a := 35
 var interval_b := 15
-var offer_a := 0
-var offer_b := 0
 var meal_chosen := ""
 var fed := false
 var notebook := []
@@ -35,12 +33,15 @@ var record_pick := []
 var saved_entries := []
 var entries := []
 var ui
+signal achievement(id: String)
+signal joined_club
 
 func _init(view) -> void:
     ui = view
 
 func award(key: String) -> void:
     obtained[key] = true
+    achievement.emit(key)
 
 func clear_lesson_badge() -> void:
     obtained.erase("lesson")
@@ -61,15 +62,6 @@ func tick(dt: float, location: Vector2) -> String:
 
 func open(key: String) -> void:
     match key:
-        "meal":
-            offer_a = [24,35,42,55].pick_random()
-            offer_b = [13,15,21,28].pick_random()
-            if offer_a*2==offer_b*3:
-                offer_b += 1
-            ui.card(key,"嘉会园   /   窗口观察","哪边先轮到你？",
-                "A 热干面   前面 2 人，每 %d 秒出一份\nB 鲜肉包   前面 3 人，每 %d 秒出一份\n假设每人买一份，出餐速度不变。" % [offer_a,offer_b],
-                [["act:meal:A","去 A 窗口吃热干面",1],["act:meal:B","去 B 窗口买鲜肉包",1]],
-                "选哪边都能吃早餐，补满体力并降低本局冲刺消耗。")
         "books":
             notebook = ["先定下要比较的两个窗口","同一时段，记录排队人数和出餐间隔","比较等待时间，写出结论"]
             library_step = 0
@@ -81,12 +73,6 @@ func open(key: String) -> void:
             exam_score = 0
             quiz_review = ""
             test_question()
-        "stage":
-            var dataset := "你在嘉会园的观察" if obtained.has("meal") else "老师提供的课堂样本"
-            var hint := "笔记提示  等待时间 ≈ 前面人数 × 出餐间隔" if obtained.has("books") else "可以直接答题，也可以先去图书馆整理笔记。"
-            ui.card(key,"3 号楼 101   /   "+dataset,"短队伍一定更快吗？",
-                "A 窗口前面 2 人，每 %d 秒出一份。\nB 窗口前面 3 人，每 %d 秒出一份。\n哪边的预计等待时间短？" % [interval_a,interval_b],
-                [["act:stage:A","A   热干面窗口"],["act:stage:B","B   鲜肉包窗口"]],hint)
         "club":
             if club_joined:
                 ui.card(key,"求索广场   /   摄影社","今天去哪里采风？",
@@ -112,7 +98,7 @@ func open(key: String) -> void:
         "track":
             var best := "还没有跑圈记录" if not is_finite(best_time) else "本次最佳  %.2f 秒" % best_time
             ui.card(key,"2 号体育场   /   个人计时","沿着跑道跑一圈",
-                "从起点向右出发，依次经过 10 个金色标记。\n按住 Shift 冲刺，松开恢复体力。\n只比自己的最好成绩。", [["act:track:start","开始计时",1],["back","暂时不跑"]],best)
+                "向东出发，逆时针绕场一圈，依次经过 10 个金色标记。\n按住 Shift 冲刺，松开恢复体力。\n只比自己的最好成绩。", [["act:track:start","开始计时",1],["back","暂时不跑"]],best)
 
 func record() -> void:
     var options := []
@@ -121,8 +107,8 @@ func record() -> void:
             1 if i in record_pick else 0])
     options.append(["act:record:save","保存我的综测记录",2])
     ui.card("record","宿舍 7 栋   /   学期档案","挑两项经历放进档案",
-        "本局完成的活动都在这里。点一下选中，再点一次取消。\n当前选中 %d / 2 项。" % record_pick.size(),options,
-        "仅供游戏体验，记录保留至退出本次校园。",true)
+        "已完成的活动都在这里。点一下选中，再点一次取消。\n当前选中 %d / 2 项。" % record_pick.size(),options,
+        "单人记录会自动存到本机。",true)
 
 func book() -> void:
     var choices := []
@@ -142,22 +128,11 @@ func test_question() -> void:
 
 func lap_result() -> void:
     ui.card("result","体测   /   一圈完成","用时 %.2f 秒" % lap_time,
-        "本次校园最佳成绩  %.2f 秒\n跑圈记录已加入个人档案。" % best_time,
+        "个人最佳成绩  %.2f 秒\n跑圈记录已加入个人档案。" % best_time,
         [["act:track:start","再跑一次",1],["back","继续逛校园"]])
 
 func respond(kind: String, choice: String) -> String:
     match kind:
-        "meal":
-            meal_chosen = choice
-            interval_a = offer_a
-            interval_b = offer_b
-            fed = true
-            award("meal")
-            var correct := choice==("A" if interval_a*2<interval_b*3 else "B")
-            ui.card("result","嘉会园   /   早餐已取","判断正确，节省了时间！" if correct else "原来另一边更快",
-                "A 预计等待 %d 秒，B 预计等待 %d 秒。\n已记下这次观察，课堂答辩能用上。\n吃过早餐，这一局冲刺更持久。" % [interval_a*2,interval_b*3],
-                [["back","继续出发",1],["nav:stage","去课堂答辩"]])
-            return "fed"
         "books":
             var n := int(choice)
             if n!=library_step:
@@ -172,19 +147,12 @@ func respond(kind: String, choice: String) -> String:
                 ui.card("result","图书馆   /   笔记已整理","先记录，再比较",
                     "等待时间 ≈ 前面人数 × 出餐间隔。\n把这张便签带到课堂或考场试试。",
                     [["nav:exam","去 5 号楼测验",1],["nav:stage","去 3 号楼答辩"],["back","留在自习区"]])
-        "stage":
-            if choice!=("A" if interval_a*2<interval_b*3 else "B"):
-                ui.toast("再算一算 · 比较两队各自的人数乘出餐间隔")
-                return "retry"
-            award("stage")
-            ui.card("result","课堂答辩   /   已完成","证据找对了",
-                "这一次，A 等 %d 秒，B 等 %d 秒。\n队伍长度只能反映人数，出餐速度也会改变结果。" % [interval_a*2,interval_b*3],
-                [["back","下课了",1],["nav:record","回宿舍整理综测"]])
         "club":
             if choice!="road":
                 ui.toast("同学经过时看不到海报，再换个位置试试")
                 return "retry"
             club_joined = true
+            joined_club.emit()
             ui.card("result","摄影社   /   已报名","来了一群新同学",
                 "下一件事是去后街给社员取景。\n在绿色拍照点选择拍照，完成采风。", [["nav:market","带我去后街",1],["back","晚点再去"]])
         "track":
@@ -204,7 +172,7 @@ func respond(kind: String, choice: String) -> String:
                 award("exam")
                 exam_best = maxi(exam_best,exam_score)
                 ui.card("result","5 号楼   /   已交卷","答对 %d / 3 题" % exam_score,
-                    quiz_review+"\n本次校园最好成绩 %d / 3。" % exam_best,
+                    quiz_review+"\n个人最好成绩 %d / 3。" % exam_best,
                     [["back","完成测验",1],["nav:books","回图书馆复习"]])
         "record":
             if choice=="save":

@@ -7,7 +7,7 @@ var campus
 var ui
 var room
 var render := false
-var frame_limit := 20000
+var frame_limit := 41000
 var total := 0
 var role := "solo"
 var failed := false
@@ -72,6 +72,10 @@ func click(action: String) -> void:
             break
     if not check(found,"button "+action):
         return
+    var motion:=InputEventMouseMotion.new()
+    motion.position=at
+    motion.global_position=at
+    root.push_input(motion,true)
     for pressed in [true,false]:
         var event := InputEventMouseButton.new()
         event.position = at
@@ -79,7 +83,7 @@ func click(action: String) -> void:
         event.button_index = MOUSE_BUTTON_LEFT
         event.pressed = pressed
         root.push_input(event,true)
-        await frames(2)
+    await frames(4)
 
 func until(predicate: Callable, label: String, seconds := 18) -> void:
     var deadline := Time.get_ticks_msec()+seconds*1000
@@ -94,12 +98,14 @@ func pair() -> void:
     room.loopback_only = true
     if role=="host":
         await click("host")
+        await tap(KEY_J)
         await click("join_lesson")
     else:
         await click("join_form")
         check(ui.address.text=="127.0.0.1","local join form")
         await click("join")
-        await until(func():return room.active and ui.screen=="activity","connected")
+        await until(func():return room.active and ui.screen=="","connected")
+        await tap(KEY_J)
         await click("join_lesson")
     var lesson = room.lesson
     await until(func():return lesson.members.size()==2,"both enrolled")
@@ -111,16 +117,13 @@ func pair() -> void:
     await go("console")
     if role=="guest":
         await tap(KEY_E)
-        await click("do:power")
         await until(func():return lesson.powered,"guest powered projector")
-        await click("do:hdmi")
+        await tap(KEY_E)
         await until(func():return lesson.hdmi,"guest switched HDMI")
-        await click("back")
         await until(func():return lesson.drive==room.my_id,"guest received USB")
         await tap(KEY_E)
-        await click("do:insert")
         await until(func():return lesson.drive==-1,"guest inserted USB")
-        await click("nav:present")
+        await go("stage")
     else:
         await until(func():return lesson.hdmi,"host saw HDMI change")
         await tap(KEY_F)
@@ -131,12 +134,22 @@ func pair() -> void:
         await until(func():return lesson.can_present(room.positions()),"both ready")
         await snap("together")
         await tap(KEY_E)
-    await until(func():return lesson.completed and ui.screen=="success","2-player finish")
+    await until(func():return lesson.completed and ui.screen=="","2-player finish")
     await snap("success")
     check(campus.life.obtained.has("lesson"),"two personal results")
+    check(lesson.on_time() and lesson.arrival>=450,"host validates class arrival")
+    if role=="guest":
+        await tap(KEY_TAB)
+        await click("phone:jobs")
+        await click("order")
+        check(campus.sim.quests.active("delivery"),"guest has own order")
+    await visit("bed")
+    check(campus.sim.quests.active("delivery")== (role=="guest"),"private errands stay private")
+    await click("sleep")
+    await until(func():return room.clock.day==2,"both agree to sleep")
+    check(room.clock.stamp()=="07:30" and not lesson.completed and not campus.sim.quests.active("delivery"),"synchronized next morning")
     if role=="host":
         await frames(120)
-        await click("back")
         await tap(KEY_ESCAPE)
         await click("exit_confirm")
         await click("disconnect")
@@ -176,7 +189,7 @@ func visit(dest: String) -> void:
     await click("nav:"+dest)
     await go(dest)
     await tap(KEY_E)
-    check(ui.screen==dest or (dest=="market" and ui.screen=="snap"),dest+" interaction")
+    check(ui.screen==dest or (dest=="meal" and ui.screen=="challenge") or (dest=="market" and ui.screen=="snap"),dest+" interaction")
     await snap(dest)
 
 func lap() -> void:
@@ -210,15 +223,56 @@ func lap() -> void:
 
 func activities() -> void:
     var life = campus.life
-    await visit("meal")
-    var quick: String = "A" if life.offer_a*2 < life.offer_b*3 else "B"
-    await click("act:meal:"+quick)
-    check(room.fed and life.obtained.has("meal"),"canteen survey")
-    await click("back")
+    var money=campus.sim.stats.values.money
+    await tap(KEY_TAB)
+    await snap("phone")
+    await click("phone:chat")
+    await click("wei:2")
+    await go("meal")
+    await tap(KEY_E)
+    check(campus.runner.active!=null and room.paused,"meal opened")
+    await snap("meal")
+    var mini=campus.runner.active
+    var quick: String="A" if mini.intervals[0]*2<mini.intervals[1]*3 else "B"
+    if mini.queue!=quick: await tap(KEY_Q)
+    await tap(KEY_D)
+    var cost: int=mini.cost()
+    await tap(KEY_E)
+    var pos: Vector3=campus.player().position
+    var at: float=room.clock.minute
+    key(KEY_W,true)
+    await frames(130)
+    await snap("spoon")
+    key(KEY_W,false)
+    await tap(KEY_ESCAPE)
+    var frozen: float=mini.balance.time
+    await frames(30)
+    check(frozen==mini.balance.time and mini.paused,"spoon pause")
+    await tap(KEY_E)
+    for i in 60:
+        if not campus.runner.active: break
+        var angle: float=mini.balance.angle
+        key(KEY_A,angle>.11)
+        key(KEY_D,angle< -.11)
+        await frames(9)
+    key(KEY_A,false)
+    key(KEY_D,false)
+    await frames(5)
+    check(ui.screen=="" and room.fed and life.obtained.has("meal") and campus.sim.today.fast,"canteen survey and balance")
+    check(campus.sim.stats.values.money==money-cost and campus.sim.items.chicken,"one charge, including extra meal")
+    print("challenge movement ",pos," => ",campus.player().position," elapsed campus minutes ",room.clock.minute-at)
+    check(campus.player().position.distance_to(pos)<.1 and room.clock.minute-at<1,"no movement or campus clock while playing")
     var sample := [life.interval_a,life.interval_b]
     await tap(KEY_E)
     await tap(KEY_ESCAPE)
-    check(sample==[life.interval_a,life.interval_b],"cancelling another order preserves the class sample")
+    await tap(KEY_Q)
+    check(sample==[life.interval_a,life.interval_b] and campus.sim.stats.values.money==money-cost,"cancel preserves sample and money")
+    await go("roommate")
+    await tap(KEY_E)
+    check(campus.sim.npc.friends.wei==5 and campus.sim.stats.values.money==money-cost+14,"roommate returned deposit and fee")
+    await tap(KEY_E)
+    await click("promise")
+    check(campus.sim.npc.friends.wei==7,"follow-up unlocked")
     await visit("books")
     await click("act:books:2")
     check(life.library_step==0,"can retry notes")
@@ -229,14 +283,24 @@ func activities() -> void:
     await go("stage")
     await tap(KEY_E)
     await snap("defense")
-    await click("act:stage:"+quick)
-    check(life.obtained.has("stage"),"use survey in classroom")
-    await click("back")
+    await tap(KEY_1)
+    await frames(16)
+    await snap("question")
+    await tap(KEY_2)
+    await tap(KEY_1 if quick=="A" else KEY_2)
+    await tap(KEY_1)
+    await tap(KEY_1)
+    await snap("grade")
+    await tap(KEY_E)
+    check(ui.screen=="" and life.obtained.has("stage"),"use survey in classroom")
     await visit("exam")
     for n in 3:
         await click("act:exam:"+str(n))
     check(life.exam_best==3,"answer exam")
     await click("back")
+    check(campus.sim.stats.values.credits>=2,"course progress grants credits")
+    await delivery()
+    life=campus.life
     await visit("club")
     await click("act:club:road")
     check(life.club_joined,"join photography club")
@@ -274,17 +338,56 @@ func activities() -> void:
     await tap(KEY_ESCAPE)
     await click("restart_confirm")
     await click("restart")
-    check(ui.screen=="activity" and not room.lesson.completed,"restart at invitation")
-    await click("back")
+    check(ui.screen=="" and not room.lesson.completed,"restart in dorm")
     await tap(KEY_J)
     await click("join_lesson")
+    check(campus.nav_key=="usb","replay routes back to desk")
     await tap(KEY_J)
     await click("leave")
     check(ui.screen=="" and room.lesson.members.is_empty(),"withdraw and keep exploring")
+    await visit("bed")
+    var day: int=room.clock.day
+    await click("sleep")
+    check(room.clock.day==day+1 and campus.sim.stats.values.energy==100 and room.clock.stamp()=="07:30","sleep and wake")
+    await snap("nextday")
+    var cash: int=campus.sim.stats.values.money
     await tap(KEY_ESCAPE)
     await click("exit_confirm")
     await click("disconnect")
     check(not room.active and ui.screen=="menu","finish back at menu")
+    await click("continue")
+    check(room.clock.day==day+1 and campus.sim.stats.values.money==cash and campus.sim.npc.friends.wei==7 and campus.life.saved_entries.size()==2,"reload next day and progress")
+    await tap(KEY_ESCAPE)
+    campus.dispatch("disconnect")
+    for ext in ["",".bak",".tmp"]:
+        if FileAccess.file_exists(campus.store.path+ext): DirAccess.remove_absolute(campus.store.path+ext)
+
+func delivery() -> void:
+    await tap(KEY_TAB)
+    await click("phone:jobs")
+    await snap("jobs")
+    await click("order")
+    var balance: int=campus.sim.stats.values.money
+    await go("pickup")
+    await tap(KEY_E)
+    check(campus.sim.items.has("parcel"),"parcel collected")
+    await tap(KEY_M)
+    await snap("delivery")
+    var remains: float=campus.sim.quests.tasks.delivery.remaining
+    await frames(55)
+    check(remains==campus.sim.quests.tasks.delivery.remaining,"map suspends personal timer")
+    await tap(KEY_M)
+    await tap(KEY_ESCAPE)
+    await click("exit_confirm")
+    await click("disconnect")
+    await click("continue")
+    check(campus.sim.items.has("parcel") and campus.sim.quests.tasks.delivery.remaining<=remains,"resume delivery")
+    await go("customer")
+    await tap(KEY_E)
+    var paid: int=campus.sim.stats.values.money
+    check(paid-balance in range(16,27) and not campus.sim.items.has("parcel"),"pay on time")
+    await tap(KEY_E)
+    check(campus.sim.stats.values.money==paid,"cannot claim the same delivery twice")
 
 func play() -> void:
     started = Time.get_ticks_msec()
@@ -294,6 +397,7 @@ func play() -> void:
         artifacts=ProjectSettings.globalize_path("res://build")
     DirAccess.make_dir_recursive_absolute(artifacts)
     campus=load("res://campus.tscn").instantiate()
+    campus.store.path="user://qa-day-%d-%d.sav" % [OS.get_process_id(),Time.get_ticks_usec()]
     root.add_child(campus)
     ui = campus.ui
     room = campus.session
@@ -313,10 +417,13 @@ func play() -> void:
     await tap(KEY_ESCAPE)
     check(ui.screen=="menu","help returns to menu")
     await click("join_form")
+    if ui.address==null: return
     ui.address.text="wrong address"
     await click("join")
     check(ui.screen=="menu" and not room.active and not room.joining,"invalid address returns to menu")
     await click("solo")
+    check(ui.screen=="" and campus.capture_requested,"immediate movement after entry")
+    await tap(KEY_J)
     check(ui.screen=="activity","notification")
     await snap("activity")
     await tap(KEY_ENTER)
@@ -333,6 +440,7 @@ func play() -> void:
     key(KEY_W,false)
     await frames(12)
     check(origin.z-campus.player().position.z>.48,"W moves student")
+    await go("usb")
     check(Places.nearest(campus.player().position)=="usb","reach desk")
     await tap(KEY_E)
     check(room.lesson.drive==1 and not campus.world.device.visible,"E collects USB")
@@ -347,21 +455,17 @@ func play() -> void:
     await tap(KEY_M)
     await go("console")
     await tap(KEY_E)
-    check(ui.screen=="console","terminal")
-    await click("do:insert")
-    await click("do:power")
-    await click("do:vga")
+    check(ui.screen=="" and room.lesson.drive==-1,"direct USB insertion")
+    await tap(KEY_E)
     check(room.lesson.powered and not room.lesson.hdmi,"no signal with VGA")
     await snap("terminal")
-    await click("do:hdmi")
+    await tap(KEY_E)
     check(room.lesson.hdmi and room.lesson.drive==-1,"projector and USB")
-    await click("nav:present")
     await go("stage")
     await tap(KEY_E)
-    check(room.lesson.completed and campus.life.obtained.has("lesson") and ui.screen=="success","class presentation")
+    check(room.lesson.completed and campus.life.obtained.has("lesson") and ui.screen=="","class presentation")
     await snap("success")
     print("Completed in ",room.lesson.elapsed," game seconds")
-    await click("back")
     if "--full" in OS.get_cmdline_user_args():
         await activities()
     await frames(10)

@@ -19,11 +19,12 @@ var hit_zones := {}
 var runners := -1
 const LABELS = [
     ["exam","5 号教学楼",Vector2(-40,-45)],
-    ["usb","宿舍 7 栋",Vector2(8,45)],
-    ["console","3 号教学楼",Vector2(-40,-20)],
+    ["bed","宿舍 7 栋",Vector2(8,45)],
+    ["stage","3 号教学楼",Vector2(-40,-20)],
     ["books","图书馆",Vector2(12,-20)],
     ["track","2 号体育场",Vector2(49,-22)],
-    ["meal","嘉会园",Vector2(-44,23)],
+    ["meal","嘉会园",Vector2(-44,26)],
+    ["pickup","取餐柜",Vector2(-35,13)],
     ["club","求索广场",Vector2(-13,-12)],
     ["market","后街夜市",Vector2(48,27)]
 ]
@@ -89,7 +90,7 @@ func _draw() -> void:
         for k in range(-65,67,5):
             if abs(k+26)>5 and abs(k-24)>5:
                 for z in [5.3,-5.3,28.0]:
-                    if k<20 and abs(k-12)>4 and abs(k+40)>4:
+                    if k<20 and abs(k-12)>4 and abs(k+40)>4 and not (z>24 and k< -29 and k> -60):
                         draw_circle(xy(Vector2(k,z)),5,Color("89b081"))
     if path.size() > 0 and target!="":
         var curve := PackedVector2Array([xy(me)])
@@ -99,8 +100,10 @@ func _draw() -> void:
         draw_polyline(curve,GOLD,2.2 if mini else 4.0,true)
     if not mini:
         for row in LABELS:
-            var active: bool = target == row[0] or (target=="stage" and row[0]=="console") or (target=="record" and row[0]=="usb")
+            var active: bool = target == row[0] or (target=="console" and row[0]=="stage") or (target in ["usb","roommate","record"] and row[0]=="bed")
             tag(xy(row[2]),row[1],TEAL if active else PAPER,PAPER if active else DARK,row[0])
+    if target!="" and not mini and target in ["customer","dorm_drop","sports_drop"]:
+        tag(xy(target_pos)+Vector2(0,22),"送到这里",GOLD,PAPER,target)
     if target!="":
         draw_circle(xy(target_pos),5 if mini else 9,PAPER)
         draw_circle(xy(target_pos),3 if mini else 6,GOLD)

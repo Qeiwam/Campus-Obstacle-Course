@@ -6,17 +6,23 @@ const Lesson = preload("res://game/lesson.gd")
 const Places = preload("res://game/places.gd")
 const Student = preload("res://game/student.gd")
 const PORT = 23816
-const PROTOCOL = 2
+const Clock = preload("res://game/core/time_manager.gd")
+const PROTOCOL = 3
 const SNAPSHOT_STEP = 1.0 / 30.0
 const TIMEOUT = 9.0
 
 signal entered
 signal left(reason: String)
+signal leaving
+signal day_changed(slept: bool)
 signal message(text: String)
 signal lesson_changed
 signal roster_changed
 
 var lesson := Lesson.new()
+var clock := Clock.new()
+var sleep_votes := {}
+var arrivals := {}
 var people := {}
 var mode := ""
 var my_id := 1
@@ -67,6 +73,7 @@ func start(kind: String, address := "") -> void:
     mode = kind
     my_id = 1
     lesson = Lesson.new()
+    clock = Clock.new()
     reset_input()
     if mode != "solo":
         var peer := ENetMultiplayerPeer.new()
@@ -108,8 +115,11 @@ func reset_input() -> void:
     sync_elapsed = 0.0
     visual_age = 0.0
     latest.clear()
+    sleep_votes.clear()
+    arrivals.clear()
 
 func stop(reason := "") -> void:
+    if active: leaving.emit()
     active = false
     joining = false
     peer_pending = 0
@@ -149,6 +159,8 @@ func _removed(id: int) -> void:
     if people.has(id):
         people[id].queue_free()
         people.erase(id)
+        sleep_votes.clear()
+        arrivals.erase(id)
         var had_drive: bool = lesson.drive == id
         lesson.leave(id)
         guest_intent = Vector2.ZERO
@@ -169,15 +181,16 @@ func hello(v: int) -> void:
         return
     peer_pending = 0
     spawn(id,1)
-    welcome.rpc_id(id,lesson.snapshot(),people[1].position)
+    welcome.rpc_id(id,lesson.snapshot(),people[1].position,clock.snapshot())
     roster_changed.emit()
     message.emit("同学 B 已加入校园")
 
 @rpc("authority","call_remote","reliable")
-func welcome(status: Dictionary, host_pos: Vector3) -> void:
+func welcome(status: Dictionary, host_pos: Vector3, campus_clock: Dictionary) -> void:
     if mode != "guest" or not joining:
         return
     joining = false
+    clock.restore(campus_clock)
     lesson.restore(status)
     spawn(1,0)
     people[1].position = host_pos
@@ -211,9 +224,20 @@ func request(action: String, round_id: int) -> void:
     _apply(id,action)
 
 func _apply(id: int, action: String) -> void:
+    if action=="sleep":
+        vote_sleep(id)
+        return
+    var was_done := lesson.completed
     var result := lesson.command(id,action,positions())
+    if not was_done and lesson.completed:
+        lesson.arrival = 0.0
+        for member in lesson.members:
+            lesson.arrival = maxf(lesson.arrival,arrivals.get(member,clock.minute))
+    if action=="leave": arrivals.erase(id)
     var reset := id == 1 and action == "restart"
     if reset:
+        arrivals.clear()
+        sleep_votes.clear()
         for p in people.values():
             p.position = Places.spawn(p.slot)
             p.velocity = Vector3.ZERO
@@ -261,13 +285,14 @@ func move_input(dir: Vector2, running: bool, wants_jump: bool, breakfast: bool, 
     guest_fed = breakfast
 
 @rpc("authority","call_remote","unreliable_ordered",1)
-func movement(data: Dictionary, clock: float, round_id: int) -> void:
+func movement(data: Dictionary, elapsed: float, round_id: int, minute: float) -> void:
     if not active or mode!="guest" or round_id != lesson.round_id:
         return
     latest = data
     visual_age = 0.0
     if not lesson.completed:
-        lesson.elapsed = clock
+        lesson.elapsed = elapsed
+    clock.minute = minute
 
 func _physics_process(dt: float) -> void:
     if joining:
@@ -301,6 +326,16 @@ func _physics_process(dt: float) -> void:
             actor.fatigue = row[3]
             actor.speed = Vector2(actor.velocity.x,actor.velocity.z).length()
         return
+    var day := clock.day
+    clock.step(dt)
+    if day!=clock.day:
+        advance_morning(false)
+    for member in lesson.members:
+        if not arrivals.has(member) and people.has(member) and Places.in_stage(people[member].position):
+            arrivals[member] = clock.minute
+    for voter in sleep_votes.keys():
+        if not people.has(voter) or not Places.near(people[voter].position,"bed"):
+            sleep_votes.erase(voter)
     lesson.advance(dt)
     input_time -= dt
     if input_time < 0:
@@ -318,7 +353,46 @@ func _physics_process(dt: float) -> void:
     guest_jump = false
     jump = false
     if not state.is_empty():
-        movement.rpc(state,lesson.elapsed,lesson.round_id)
+        movement.rpc(state,lesson.elapsed,lesson.round_id,clock.minute)
+
+# Only the host can change the shared day. A vote expires on leaving the bedside.
+func vote_sleep(id: int) -> void:
+    if not people.has(id) or not Places.near(people[id].position,"bed"):
+        return
+    if sleep_votes.has(id):
+        sleep_votes.erase(id)
+        message.emit("已取消休息邀请")
+        if people.size()>1: notify_guest.rpc("已取消休息邀请")
+        return
+    sleep_votes[id] = true
+    for peer in people:
+        if not sleep_votes.has(peer) or not Places.near(people[peer].position,"bed"):
+            var line := "有同学想休息，到宿舍床边一起睡到明早。离开床边可取消。"
+            message.emit(line)
+            if people.size()>1: notify_guest.rpc(line)
+            return
+    advance_morning(true)
+
+func advance_morning(slept: bool) -> void:
+    if mode=="guest": return
+    if slept: clock.sleep()
+    lesson.restart()
+    arrivals.clear()
+    sleep_votes.clear()
+    actors_reset = false
+    if mode=="host" and people.size()>1:
+        begin_day.rpc(clock.snapshot(),lesson.snapshot(),slept)
+    day_changed.emit(slept)
+    lesson_changed.emit()
+
+@rpc("authority","call_remote","reliable")
+func begin_day(new_time: Dictionary,status: Dictionary,slept: bool) -> void:
+    if mode!="guest" or not active: return
+    clock.restore(new_time)
+    lesson.restore(status)
+    actors_reset=false
+    day_changed.emit(slept)
+    lesson_changed.emit()
 
 func _process(dt: float) -> void:
     if active:

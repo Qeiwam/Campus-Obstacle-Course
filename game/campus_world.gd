@@ -25,6 +25,8 @@ var sun := DirectionalLight3D.new()
 var projector_light: MeshInstance3D
 var club_banner: Label3D
 var idle_time := 0.0
+var scenes := preload("res://game/world/campus_life.gd").new()
+var cycle := preload("res://game/world/daylight.gd").new()
 
 func b(x,y,z,w,h,d,col,hit := false,yaw := 0.0) -> void:
     box(Vector3(x,y,z), Vector3(w,h,d), col, hit, yaw)
@@ -45,6 +47,7 @@ func build() -> void:
     stadium()
     market()
     city()
+    scenes.populate(self)
     flush()
     walkers()
 
@@ -75,6 +78,7 @@ func atmosphere() -> void:
     var world_env := WorldEnvironment.new()
     world_env.environment = env
     add_child(world_env)
+    cycle.setup(env,skymat,sun,sky_clouds)
     sun.rotation_degrees = Vector3(-47, 34, 0)
     sun.light_color = Color("fff0d8")
     sun.light_energy = .34
@@ -191,6 +195,7 @@ func lamp(x,z,positive: bool) -> void:
 func avenues() -> void:
     for z in [5.2,28.4,-5.35]:
         for x in range(-65,22,6):
+            if z>25 and x< -29 and x> -60: continue
             if abs(x+40)<5 or abs(x+26)<5 or abs(x-12)<6 or abs(x+15)<4 or abs(x+3)<3:
                 continue
             tree(x,z,rng.randf_range(.79,1.07),x%3==1 or z<0)
@@ -198,10 +203,10 @@ func avenues() -> void:
         if abs(z) < 6 or abs(z-33)<5 or abs(z+31)<4:
             continue
         tree(-21.65,z,.88,z>0)
-        tree(19.9,z,.86,z<0)
+        if z<38 and not (z< -9 and z> -31): tree(19.9,z,.86,z<0)
     for x in [-61,-48,-31,-7,4,18]:
         lamp(x,-3.7,x<-10)
-        lamp(x,29.2,x>-20)
+        if x> -30 or x< -60: lamp(x,29.2,x>-20)
     for z in [9,23,-10,-23,40]:
         if z!=-23:
             lamp(-28.92,z,true)
@@ -409,7 +414,7 @@ func library_hall() -> void:
     label(12,1.42,-22.27,"读 书 笔 记",.28)
 
 func dormitory() -> void:
-    facade(10,47.42,27,12.16,5,Color("c58360"),"学 生 公 寓  7",false,-1)
+    facade(10,47.42,27,12.16,5,Color("c58360"),"学 生 公 寓  7",true,-1)
     b(8,.056,35.56,9.5,.024,10.69,PAVEMENT)
     b(8,.072,32.7,3.6,.013,1.68,Color("b79f81"))
     desk(8,32.7,2.14)
@@ -450,8 +455,9 @@ func stall(x,z,color: Color,caption_text: String,dir := 1.0) -> void:
         b(x-2+i*.5,2.85,z,.51,.225,2.71,col)
         b(x-2+i*.5,2.63,z+dir*1.327,.509,.34,.074,col)
         part("ball",Vector3(x-2+i*.5,2.47,z+dir*1.33),Vector3(.50,.25,.08),col)
-    b(x,2.045,z,3.76,.63,.115,color)
-    label(x,2.05,z+dir*.075,caption_text,.344,CHALK,a)
+    var sign_y := 2.205 if z>26 else 2.045
+    b(x,sign_y,z,3.76,.51,.115,color)
+    label(x,sign_y,z+dir*.075,caption_text,.344,CHALK,a)
     b(x,.534,z+.42*dir,3.91,1.068,.92,WOOD,true)
     b(x,1.116,z+.42*dir,4,.097,1.052,CHALK)
     for j in range(5):
@@ -460,17 +466,17 @@ func stall(x,z,color: Color,caption_text: String,dir := 1.0) -> void:
         part("ball",center+Vector3.UP*.089,Vector3(.36,.159,.36),CHALK if j%2 else GOLD)
 
 func cafeteria() -> void:
-    facade(-44,23.9,27,11,2,Color("daa164"),"嘉  会  园",false,-1)
-    stall(-44.6,15.51,BRICK,"A   热 干 面",-1)
-    stall(-39.4,15.51,SEA,"B   鲜 肉 包",-1)
+    facade(-44,23.9,27,11,2,Color("daa164"),"嘉  会  园",true,-1)
+    stall(-46.6,26.38,BRICK,"A   现 炒 热 菜",-1)
+    stall(-41.4,26.38,SEA,"B   面 点 主 食",-1)
     for x in [-54,-50,-34]:
         for z in [6.38,11.43]:
             desk(x,z,2.55)
             for dx in [-.61,.61]:
                 chair(x+dx,z+.55)
-    b(-42,1.29,14.85,.88,2.49,.083,INK,true)
-    label(-42,1.67,14.80,"早餐\n供应",.277,CHALK,PI)
-    b(-42,2.31,14.79,.55,.056,.04,GOLD)
+    b(-44,1.29,26.12,.88,2.49,.083,INK,true)
+    label(-44,1.67,26.05,"当日\n供应",.277,CHALK,PI)
+    b(-44,2.31,26.05,.55,.056,.04,GOLD)
 
 func plaza() -> void:
     b(-12,.012,-13.7,20,.035,18.72,Color("c4b9a8"))
@@ -564,13 +570,15 @@ func market() -> void:
     for j in 5:
         var x := 48+(j-2)*5
         stall(x,23,SEA if j%2 else BRICK,titles[j])
+        for off in [-1.55,1.55]:
+            cycle.bulb(self,Vector3(x+off,2.32,24),Vector3(.22,.29,.22),Color("ffec99"))
     for x in [34,62]:
         b(x,2.61,25,.18,5.21,.18,INK)
     for i in 27:
         var x := 35.0+i
         var y := 4.05 + pow((i-13)/13.0,2)*.84
         b(x,y,25,1.051,.035,.035,INK)
-        part("ball",Vector3(x,y-.225,25),Vector3(.287,.411,.287),Color("ffc053") if i%2 else Color("ec6442"))
+        cycle.bulb(self,Vector3(x,y-.225,25),Vector3(.287,.411,.287),Color("ffc053") if i%2 else Color("ec6442"))
     b(48,4.28,25.2,4.81,1.096,.226,INK)
     label(48,4.28,25.33,"后 街 夜 市",.56)
     b(48,.049,28,3.54,.047,1.7,SEA)
@@ -619,16 +627,27 @@ func walkers() -> void:
         var person = Student.new()
         person.build(self,i+2,true)
         add_child(person)
-        person.position = Vector3(-44.8 if i<2 else -39.2,0,13.57 - (i if i<2 else i-2)*1.03)
+        person.position = Vector3(-46.8 if i<2 else -41.2,0,24.44 - (i if i<2 else i-2)*1.03)
         person.model.rotation.y = PI
         person.target_yaw = PI
 
 func update_props(lesson, track_index: int) -> void:
     device.visible = lesson.drive == 0
+    if not scenes.debating:
+        projector(lesson)
+    checkpoint.visible = track_index > 0
+    if checkpoint.visible:
+        checkpoint.position = Places.xyz(Places.ROUTE[track_index])
+        var d: Vector2 = Places.ROUTE[track_index]-Places.ROUTE[track_index-1]
+        checkpoint.rotation.y = atan2(d.x,d.y)
+
+func projector(lesson) -> void:
     var ready: bool = lesson.powered and lesson.hdmi
     var loaded: bool = lesson.drive == -1
     projector_light.material_override = material(GREEN if ready else GOLD)
     display.material_override = material(Color("157875") if ready and loaded else INK)
+    caption.position=Vector3(-40,2.66,-27.25)
+    caption.pixel_size=.405/64.0
     if not lesson.powered:
         caption.text = "投影待机"
     elif not ready:
@@ -639,16 +658,12 @@ func update_props(lesson, track_index: int) -> void:
         caption.text = "谢谢大家！"
     else:
         caption.text = "嘉会园排队调查\n小 组 展 示"
-    checkpoint.visible = track_index > 0
-    if checkpoint.visible:
-        checkpoint.position = Places.xyz(Places.ROUTE[track_index])
-        var d: Vector2 = Places.ROUTE[track_index]-Places.ROUTE[track_index-1]
-        checkpoint.rotation.y = atan2(d.x,d.y)
 
 func _process(delta: float) -> void:
     idle_time += delta
     if not device:
         return
+    scenes.animate(idle_time,delta)
     sky_clouds.rotation.y = idle_time*.002
     waves.position.y = 1.35+sin(idle_time*2.8)*.087
     device.position.y = 1.165+sin(idle_time*2.88)*.075

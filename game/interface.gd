@@ -48,6 +48,13 @@ var record_count: Label
 var active_nav := ""
 var nav_hint: Label
 var nav_back: Panel
+var purse: Label
+var vital: Label
+var award_back: Panel
+var award_title: Label
+var award_detail: Label
+var award_timer := 0.0
+var rewards := []
 
 func _ready() -> void:
     typeface.font_names = PackedStringArray(["Microsoft YaHei UI","Microsoft YaHei","Noto Sans CJK SC","SimHei"])
@@ -133,7 +140,7 @@ func button(root: Node,key: String,s: String,x,y,w,h,kind := 0,px := 19) -> Butt
     return btn
 
 func clear_screen(kind := "") -> void:
-    if screen!=kind and screen!="" and kind!="":
+    if screen!=kind and kind!="":
         notice_timer = 0
         notice_back.hide()
     screen = kind
@@ -155,7 +162,7 @@ func credits() -> void:
     clear_screen("about")
     shade()
     var panel_box := panel(overlay,235,64,810,592,PAPER,22,8)
-    txt(panel_box,"下课去哪儿？   /   试玩版 0.1",36,16,731,61,26,INK,true)
+    txt(panel_box,"下课去哪儿？   /   试玩版 0.2",36,16,731,61,26,INK,true)
     paragraph(panel_box,"校园布局参考湖北大学武昌校区，建筑、路线、活动及评分均为游戏创作。\n本作使用 Godot Engine 制作。下方为引擎及第三方组件的许可信息。",36,80,733,64,17,DARK_TEXT)
     var info := RichTextLabel.new()
     panel_box.add_child(info)
@@ -176,8 +183,11 @@ func credits() -> void:
     info.text = "\n\n".join(lines)
     button(panel_box,"help","返回操作说明",36,515,738,50,1)
 
-func home(note := "") -> void:
+func home(note := "",has_save := false) -> void:
     clear_screen("menu")
+    rewards.clear()
+    award_timer=0
+    award_back.hide()
     var fade := Gradient.new()
     fade.offsets = PackedFloat32Array([0,.36,.64,1])
     fade.colors = PackedColorArray([Color("072829fe"),Color("0e3635e9"),Color("12353036"),Color("13363710")])
@@ -198,7 +208,11 @@ func home(note := "") -> void:
     txt(overlay,"下课去哪儿？",74,148,529,99,68,WHITE,true)
     panel(overlay,80,260,67,5,GOLD,3)
     txt(overlay,"赶一场早八，或和朋友逛逛校园。",80,277,523,45,23,WHITE)
-    button(overlay,"solo","单人出发",80,367,368,62,2,23)
+    if has_save:
+        button(overlay,"continue","继续游戏",80,367,216,62,2,23)
+        button(overlay,"new_slot","重新开始",308,367,140,62,4,19)
+    else:
+        button(overlay,"solo","单人出发",80,367,368,62,2,23)
     button(overlay,"host","创建双人房",80,443,178,55,4)
     button(overlay,"join_form","加入房间",270,443,178,55,4)
     button(overlay,"help","操作说明",80,517,128,44,3,16)
@@ -206,10 +220,10 @@ func home(note := "") -> void:
     button(overlay,"quit","退出",355,517,93,44,3,16)
     if note!="":
         paragraph(overlay,note,80,573,530,65,17,GOLD)
-    txt(overlay,"校园试玩版   0.1     /     本地单人  +  局域网双人",80,652,570,35,15,AQUA)
+    txt(overlay,"校园试玩版   0.2     /     本地单人  +  局域网双人",80,652,570,35,15,AQUA)
     var card = panel(overlay,995,624,245,58,DEEP,15,5)
     txt(card,"武昌校区灵感地图",0,0,245,58,18,WHITE,true,true)
-    shortcut = "solo"
+    shortcut = "continue" if has_save else "solo"
 
 func connect_panel(waiting: bool) -> void:
     clear_screen("connecting" if waiting else "join")
@@ -263,6 +277,7 @@ func map_screen(records: Dictionary, in_lesson: bool, finished: bool) -> void:
     var page := panel(overlay,76,43,1128,634,PAPER,22,10)
     txt(page,"去哪儿？",29,13,200,59,30,INK,true)
     txt(page,"选择地点导航   ·   活动记录  %d / 8" % records.size(),197,21,500,50,17,DARK_TEXT)
+    button(page,"cancel_nav","取消导航",831,18,138,41,2,17)
     button(page,"back","返回  M",984,18,114,41,0,17)
     large_map = MapView.new()
     large_map.mini = false
@@ -276,56 +291,66 @@ func map_screen(records: Dictionary, in_lesson: bool, finished: bool) -> void:
         var badge: String = "lesson" if item[0]=="usb" else item[0]
         var selected: bool = item[0]==active_nav or (item[0]=="track" and active_nav=="gate")
         var title: String = ("✓  " if records.has(badge) else "") + item[1]
-        button(page,"nav:"+item[0],title,724+(i%2)*192,86+int(i/2.0)*60,181,49,
+        button(page,"nav:"+item[0],title,724+(i%2)*192,86+int(i/2.0)*52,181,44,
             1 if selected else 0,18)
-    var cancel := "回到早八" if in_lesson and not finished else "自由探索"
-    button(page,"cancel_nav",cancel,916,326,181,49,2,18)
-    var box = panel(page,724,397,373,179,Color("e5ecda"),15)
+    var box = panel(page,724,408,373,168,Color("e5ecda"),15)
     txt(box,"现在的目的地",18,15,335,31,16,TEAL,true)
     var copy := "还没选好也没关系。可以先逛一逛，靠近物品时按 E 互动。"
     for item in Places.MAP:
         if item[0]==active_nav or (active_nav=="gate" and item[0]=="track"):
             copy = item[2]
+    if active_nav in ["customer","dorm_drop","sports_drop"]:
+        copy = "已取餐，送到"+Places.POINTS[active_nav][1]+"。地图打开期间，配送暂停计时。"
+    if in_lesson and not finished and active_nav=="usb":
+        copy = "已报名。去 7 栋门口公共桌取 U 盘，按 J 查看小组进度。"
     if active_nav=="console":
         copy = "去 3 号楼 101 的多媒体台，插入 U 盘并调好投影。"
     paragraph(box,copy,18,50,333,100,18,INK)
-    txt(page,"深绿箭头是你   ·   金色圆点是室友   ·   橙线是建议路线",28,578,668,52,15,DARK_TEXT)
+    txt(page,"深绿箭头是你   ·   金色圆点是队友   ·   橙线是建议路线",28,578,668,52,15,DARK_TEXT)
 
 func _make_hud() -> void:
-    var bar = panel(hud,24,23,359,60,DEEP,17,4)
-    clock = txt(bar,"07:50",18,0,100,59,25,WHITE,true)
-    panel(bar,112,16,1,28,Color("7bb0a4"),0)
-    area = txt(bar,"宿舍 7 栋",127,0,201,59,19,AQUA,true)
-    var quest = panel(hud,24,94,359,130,Color("fff9eaf5"),16,5)
+    var bar = panel(hud,942,23,314,90,DEEP,18,5)
+    clock = txt(bar,"07:30",17,3,105,48,27,WHITE,true)
+    panel(bar,117,14,1,26,Color("7bb0a4"),0)
+    area = txt(bar,"宿舍 7 栋",133,4,175,46,19,AQUA,true)
+    purse = txt(bar,"",18,45,287,34,16,GOLD,true)
+    var quest = panel(hud,24,23,359,130,Color("fff9eaf5"),16,5)
     origin = txt(quest,"早八 · 随堂展示",17,10,320,31,16,TEAL,true)
     objective = txt(quest,"",17,42,324,43,20,INK,true)
     objective.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
     secondary = txt(quest,"",17,88,325,30,15,DARK_TEXT)
-    var mini_back = panel(hud,1046,23,210,197,DEEP,18,4)
+    var mini_back = panel(hud,24,499,210,197,DEEP,18,4)
     mini = MapView.new()
     mini.map_font = bold
     mini.position = Vector2(8,8)
     mini.size = Vector2(194,147)
     mini_back.add_child(mini)
-    mini.picked.connect(func(_key):clicked.emit("map"))
+    mini.mouse_filter=Control.MOUSE_FILTER_IGNORE
     txt(mini_back,"M   校园地图",0,155,210,42,16,WHITE,true,true)
-    status = txt(panel(hud,24,236,359,40,DEEP,12),"",12,0,333,40,15,WHITE)
-    var steps = panel(hud,24,638,234,59,DEEP,14)
-    txt(steps,"体力",16,1,54,39,15,AQUA,true)
-    record_count = txt(steps,"",80,1,155,39,15,WHITE)
-    panel(steps,16,40,202,6,Color("335e58"),3)
-    stamina = panel(steps,16,40,202,6,GOLD,3)
+    status = txt(panel(hud,24,162,359,40,DEEP,12),"",12,0,333,40,15,WHITE)
+    var steps = panel(hud,251,640,490,56,DEEP,15)
+    txt(steps,"体力",15,1,54,35,15,AQUA,true)
+    record_count = txt(steps,"",70,1,133,35,14,WHITE)
+    panel(steps,15,36,151,6,Color("335e58"),3)
+    stamina = panel(steps,15,36,151,6,GOLD,3)
+    vital = txt(steps,"",187,0,292,56,16,WHITE,true,true)
     marker = panel(hud,0,0,157,42,DEEP,20)
     arrow = txt(marker,"◆",8,0,30,41,19,GOLD,true,true)
     distance = txt(marker,"",34,0,119,41,15,WHITE,true,true)
-    key_hint = txt(panel(hud,702,649,554,47,DEEP,14),
-        "WASD 移动    鼠标 转向    Shift 跑    空格 跳    J 早八    Esc 菜单",0,0,554,47,15,WHITE,false,true)
-    nav_back = panel(hud,24,286,232,39,DEEP,12)
+    key_hint = txt(panel(hud,757,640,499,56,DEEP,14),
+        "WASD 移动    Shift 跑    空格 跳    Tab 手机    J 早八    Esc 菜单",0,0,499,56,15,WHITE,false,true)
+    nav_back = panel(hud,24,212,232,39,DEEP,12)
     nav_hint = txt(nav_back,"按住 R 沿路线走",0,0,232,39,15,GOLD,true,true)
     prompt_back = panel(hud,432,572,416,55,GOLD,15,7)
     prompt = txt(prompt_back,"",0,0,416,55,19,INK,true,true)
     notice_back = panel(base,408,23,464,55,Color("092d30f7"),16,7)
     notice = txt(notice_back,"",10,0,444,55,17,WHITE,true,true)
+    award_back = panel(hud,753,140,503,127,Color("0e3a35f1"),18,6)
+    panel(award_back,0,13,6,99,GOLD,3)
+    award_title = txt(award_back,"",23,6,456,41,20,GOLD,true)
+    award_detail = paragraph(award_back,"",23,44,461,76,16,WHITE)
+    award_detail.max_lines_visible=3
+    award_back.hide()
     notice_back.visible = false
     prompt_back.visible = false
     marker.visible = false
@@ -333,10 +358,25 @@ func _make_hud() -> void:
 func toast(msg: String, duration := 2.8) -> void:
     notice_timer = duration
     notice.text = msg
+    notice.add_theme_font_size_override("font_size",17 if msg.length()<=25 else 14)
+    notice.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
     notice_back.visible = true
     notice_back.modulate.a = 1.0
 
+func show_reward(title: String,details: String) -> void:
+    rewards.append([title,details])
+
 func _process(dt: float) -> void:
+    if hud.visible:
+        if award_timer<=0 and rewards.size():
+            var item: Array=rewards.pop_front()
+            award_title.text="完成   /   "+item[0]
+            award_detail.text=item[1]
+            award_timer=4.2
+        award_timer-=dt
+        award_back.visible=award_timer>0
+        award_back.modulate.a=clampf(minf(award_timer*3,(4.2-award_timer)*6),0,1)
+        award_back.position.y=130+maxf(0.0,award_timer-3.85)*57
     if notice_timer>0:
         notice_timer -= dt
         notice_back.modulate.a = clampf(notice_timer*4,0.0,1.0)

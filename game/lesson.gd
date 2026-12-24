@@ -14,10 +14,11 @@ var hdmi := false
 var completed := false
 var elapsed := 0.0
 var round_id := 1
+var arrival := -1.0
 
 func snapshot() -> Dictionary:
     return {"members": members.duplicate(), "drive": drive, "powered": powered,
-        "hdmi": hdmi, "completed": completed, "elapsed": elapsed, "round_id": round_id}
+        "hdmi": hdmi, "completed": completed, "elapsed": elapsed, "round_id": round_id, "arrival":arrival}
 
 func restore(state: Dictionary) -> void:
     members = state.members
@@ -27,6 +28,7 @@ func restore(state: Dictionary) -> void:
     completed = state.completed
     elapsed = state.elapsed
     round_id = state.round_id
+    arrival = state.get("arrival",-1.0)
 
 func advance(delta: float) -> void:
     if not members.is_empty() and not completed:
@@ -39,6 +41,7 @@ func restart() -> void:
     hdmi = false
     elapsed = 0.0
     completed = false
+    arrival = -1.0
     round_id += 1
 
 func leave(id: int) -> void:
@@ -57,7 +60,7 @@ func clock_text() -> String:
     return "%02d:%02d" % [int(total / 60.0), total % 60]
 
 func on_time() -> bool:
-    return elapsed <= ARRIVAL_SECONDS
+    return arrival <= 480.0 if arrival>=0 else elapsed <= ARRIVAL_SECONDS
 
 func participants_here(locations: Dictionary) -> int:
     var count := 0
@@ -80,6 +83,9 @@ func command(actor: int, action: String, locations: Dictionary) -> String:
         return "本轮已重置，可以重新报名"
     if completed:
         return "本次展示已完成"
+    if action=="collect" and drive==ON_DESK and Places.near(locations[actor],"usb"):
+        if actor not in members: members.append(actor)
+        action="take"
     if action == "join":
         if actor not in members:
             members.append(actor)

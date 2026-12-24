@@ -9,6 +9,9 @@ var slot := 0
 var fatigue := 1.0
 var carrying := false
 var model := Node3D.new()
+var head := Node3D.new()
+var mouth: MeshInstance3D
+var recovery := 1.0
 var arms := []
 var legs := []
 var gait := 0.0
@@ -19,6 +22,7 @@ var exhausted := false
 var remaining_jump := 0.0
 var grace := 0.0
 var tag: Label3D
+var parcel: Node3D
 var token: Node3D
 var shadow: MeshInstance3D
 var kit
@@ -58,7 +62,6 @@ func build(parts, index: int, pedestrian := false) -> void:
     piece(model, "box", v(0,1.05,.38), v(.31,.019,.01), white)
     piece(model, "box", v(.088,1.013,.39), v(.048,.068,.012), Color("ffb34d"))
     piece(model, "box", v(0,1.177,.325), v(.104,.064,.017), Color("f7ca78"))
-    var head := Node3D.new()
     model.add_child(head)
     head.position.y = 1.535
     piece(head, "ball", v(0,0,-.01), v(.486,.48,.456), skin)
@@ -74,7 +77,7 @@ func build(parts, index: int, pedestrian := false) -> void:
         piece(head, "ball", v(0,.176,-.239), v(.475,.052,.337), main)
         piece(head, "ball", v(0,.35,.018), v(.064,.036,.065), white)
         piece(head, "box", v(0,.242,-.259), v(.086,.065,.021), white)
-    piece(head,"box",v(0,-.109,-.217),v(.071,.016,.015),Color("a35849"))
+    mouth = piece(head,"box",v(0,-.109,-.217),v(.071,.016,.015),Color("a35849"))
     for direction in [-1.0,1.0]:
         var d: float = direction
         piece(head,"ball",v(d*.239,-.028,.004),v(.097,.135,.111),skin)
@@ -114,6 +117,14 @@ func build(parts, index: int, pedestrian := false) -> void:
     shade.albedo_color = Color("23342652")
     shadow.material_override = shade
     if not pedestrian:
+        parcel=Node3D.new()
+        model.add_child(parcel)
+        parcel.position=v(0,1.03,.36)
+        piece(parcel,"box",v(0,0,.022),v(.62,.54,.39),Color("eb9633"))
+        piece(parcel,"box",v(0,.22,.022),v(.643,.095,.42),Color("ffbf51"))
+        piece(parcel,"box",v(0,-.089,.224),v(.622,.068,.024),Color("fff2d9"))
+        piece(parcel,"box",v(.16,.067,.224),v(.126,.106,.024),Color("106e64"))
+        parcel.hide()
         tag = Label3D.new()
         tag.font = kit.face
         tag.text = ["同学 A","同学 B"][slot]
@@ -153,11 +164,12 @@ func simulate(wish: Vector2, sprint: bool, jumping: bool, delta: float, fed: boo
         fatigue = maxf(0.0, fatigue - delta * (.079 if fed else .106))
         exhausted = fatigue <= 0
     else:
-        fatigue = minf(1.0, fatigue + delta * .177)
+        fatigue = minf(1.0, fatigue + delta * .177 * recovery)
     dir *= RUN if running else WALK
     var accel := 37.0 if is_on_floor() else 17.0
-    velocity.x = move_toward(velocity.x,dir.x,delta*accel)
-    velocity.z = move_toward(velocity.z,dir.y,delta*accel)
+    var horizontal := Vector2(velocity.x,velocity.z).move_toward(dir,delta*accel)
+    velocity.x = horizontal.x
+    velocity.z = horizontal.y
     move_and_slide()
     speed = Vector2(velocity.x,velocity.z).length()
     if speed > .2:
@@ -170,7 +182,7 @@ func pose(delta: float, air: bool) -> void:
     var s := minf(1.0, speed / 6.0)
     gait += (7.3 + speed * .91) * delta
     var cycle := sin(gait) * s
-    model.rotation.y = lerp_angle(model.rotation.y, target_yaw, minf(1,delta*16))
+    model.rotation.y = lerp_angle(model.rotation.y, target_yaw, 1.0-exp(-delta*17.0))
     model.rotation.x = -cos(model.rotation.y)*.09*s
     model.rotation.z = sin(model.rotation.y)*.09*s
     model.position.y = absf(cos(gait))*.062*s + .008*sin(gait*.37)

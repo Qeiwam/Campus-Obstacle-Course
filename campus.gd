@@ -8,12 +8,15 @@ const Route = preload("res://game/route.gd")
 const Activities = preload("res://game/activities.gd")
 const Sound = preload("res://game/sound.gd")
 
-const SHORT = {"usb":"公共桌","console":"多媒体台","stage":"讲台","meal":"嘉会园","books":"图书馆",
-    "record":"综测","club":"摄影社","track":"操场","market":"后街","exam":"5 号楼","gate":"跑圈"}
-const INTERACTIONS = {"usb":"拿 U 盘","console":"操作多媒体台","stage":"走上讲台",
-    "meal":"买早餐，观察排队","books":"整理调查笔记","exam":"参加三题小测","club":"摄影社招新",
-    "track":"开始校园跑","market":"在夜市拍照","record":"整理个人综测"}
-
+const Day = preload("res://game/core/campus_day.gd")
+const Hud = preload("res://game/ui/hud_controller.gd")
+var store := preload("res://game/core/save_manager.gd").new()
+var interactions := preload("res://game/player/interaction.gd").new(self)
+var phone := preload("res://game/ui/phone.gd").new()
+var runner := preload("res://game/minigames/runner.gd").new()
+var orbit := preload("res://game/player/orbit.gd").new()
+var sim
+var restoring := false
 var world := World.new()
 var session := Session.new()
 var ui := Interface.new()
@@ -46,6 +49,7 @@ var photo_path := ""
 var local_ips: Array = []
 var sensitivity := .0022
 var guiding := false
+var wait_for_release := {}
 
 func _ready() -> void:
     if pref.load("user://controls.cfg")==OK:
@@ -68,6 +72,8 @@ func _ready() -> void:
     ui.hover_sound.connect(func(): audio.play("hover"))
     session.entered.connect(on_entered)
     session.left.connect(home)
+    session.leaving.connect(save_game)
+    session.day_changed.connect(on_day)
     session.message.connect(on_message)
     session.lesson_changed.connect(on_changed)
     session.roster_changed.connect(refresh)
@@ -100,8 +106,9 @@ func _focus(gained: bool) -> void:
         session.wish = Vector2.ZERO
         session.jump = false
         focus_zoom = false
-    if session.active and session.mode=="solo" and capture_requested:
-        session.paused = not gained
+    if not gained and runner.active: runner.active.set_suspended(true)
+    if session.active and session.mode=="solo":
+        session.paused = not gained or ui.screen!="" or runner.active!=null
     sync_mouse()
 
 func sync_mouse() -> void:
@@ -115,6 +122,7 @@ func sync_mouse() -> void:
             captured_at = Time.get_ticks_msec()
 
 func _exit_tree() -> void:
+    save_game()
     if DisplayServer.get_name()!="headless":
         Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 
@@ -122,20 +130,27 @@ func mouse(free: bool) -> void:
     capture_requested = not free
     focus_zoom = false
     sync_mouse()
-    if free:
+    if session.active and session.mode=="solo":
+        session.paused = free or runner.active!=null or not focus
+    if free or runner.active:
+        session.run=false
         session.wish = Vector2.ZERO
         session.jump = false
 
 func home(reason: String) -> void:
+    runner.close(false)
     mouse(true)
     guiding = false
     nav = ""
     nav_key = ""
     route.clear()
     life = null
+    sim = null
+    phone=preload("res://game/ui/phone.gd").new()
     world.update_props(session.lesson,-1)
     ui.notice_back.visible = false
-    ui.home(reason)
+    ui.home(reason,store.has_save())
+    world.cycle.sync(450)
     camera.fov = 56
     menu_camera()
 
@@ -146,18 +161,49 @@ func menu_camera() -> void:
 func on_entered() -> void:
     if session.mode=="host":
         refresh_ips()
-    life = Activities.new(ui)
-    yaw = 0
-    pitch = -.296
-    arm = 4.45
-    desired_arm = arm
-    camera.fov = 65
-    nav = ""
-    last_round = session.lesson.round_id
-    showed_result = session.lesson.completed
-    world.update_props(session.lesson,-1)
-    activity_card()
+    sim=Day.new(session,ui,store)
+    life=sim.life
+    sim.reward.connect(on_reward)
+    sim.message.connect(on_message)
+    if restoring and not sim.load_slot():
+        restoring=false
+        sim=null
+        session.stop("存档无法读取，请检查存档文件或新开游戏。")
+        return
+    yaw=sim.loaded_yaw
+    pitch=sim.loaded_pitch
+    arm=4.45
+    desired_arm=arm
+    camera.fov=65
+    nav=sim.loaded_nav
+    last_round=session.lesson.round_id
+    showed_result=session.lesson.completed
+    sim.sync_lesson()
+    world.cycle.sync(sim.clock.minute)
+    resume()
+    follow(0)
+    if restoring:
+        ui.toast("已从备份恢复进度" if store.recovered else "欢迎回来 · 已恢复上次的进度")
+    elif session.mode=="host":
+        ui.toast("房间已开 · "+local_ips[0]+"    Esc 查看地址",5)
+    else:
+        ui.toast("张伟    去嘉会园吗？帮我带份饭呗！   Tab 回复",5)
+    restoring=false
     audio.play("notice")
+
+func on_reward(title: String,details: String) -> void:
+    ui.show_reward(title,details)
+    audio.play("collect")
+
+func save_game() -> void:
+    if sim: sim.save(nav,yaw,pitch)
+
+func on_day(slept: bool) -> void:
+    sim.new_day(slept)
+    if slept:
+        nav=""
+        life.active_gate=-1
+        if ui.screen=="bed": resume()
     refresh()
 
 func on_message(text: String) -> void:
@@ -165,37 +211,37 @@ func on_message(text: String) -> void:
     audio.play("notice")
 
 func on_changed() -> void:
-    var l = session.lesson
-    if last_round != l.round_id:
-        last_round = l.round_id
-        showed_result = false
+    if not session.active or not sim: return
+    var l=session.lesson
+    if last_round!=l.round_id:
+        last_round=l.round_id
+        showed_result=false
         if session.actors_reset:
-            life.active_gate = -1
-            life.clear_lesson_badge()
-            nav = ""
-            yaw = 0
-            pitch = -.296
-            activity_card()
+            runner.close(false)
+            life.active_gate=-1
+            nav=""
+            yaw=0
+            pitch=-.23
+            resume()
     if l.completed and not showed_result:
-        showed_result = true
+        showed_result=true
         if session.my_id in l.members:
             life.award("lesson")
             audio.play("finish")
-            mouse(true)
-            nav = ""
-            var line := "准时到达，准备充分。" if l.on_time() else "虽然晚了点，还是顺利讲完了。"
-            ui.card("success","3 号楼 101   /   %s" % l.clock_text(),"小组展示完成！",
-                "%s\n%d 人到齐 · 用时 %.1f 秒 · 已收录进综测。\n下课了，去吃饭、看书，还是跑一圈？" % [line,l.members.size(),l.elapsed],
-                [["map","打开校园地图",1],["back","继续自由探索"]])
-        else:
-            ui.toast("同学完成了课堂展示")
-    world.update_props(l,life.active_gate)
+            if nav in ["usb","console","stage"]: nav=""
+            var line := "准时到达，准备充分。" if l.on_time() else "虽迟但到，老师让你讲完了。"
+            ui.toast(line+"   ·   %d 人到齐   %.1f 秒" % [l.members.size(),l.elapsed])
+        else: ui.toast("同学完成了课堂展示")
+    sim.sync_lesson()
     refresh()
 
 func resume() -> void:
     if not session.active:
         home("")
         return
+    # Do not interpret a held mini-game control as a new walking command.
+    for code in [KEY_W,KEY_S,KEY_A,KEY_D,KEY_LEFT,KEY_RIGHT,KEY_UP,KEY_DOWN,KEY_R]:
+        if Input.is_physical_key_pressed(code): wait_for_release[code]=true
     ui.clear_screen()
     session.paused = false
     mouse(false)
@@ -229,7 +275,7 @@ func pause_menu() -> void:
     mouse(true)
     session.paused = session.mode=="solo"
     var room := "单人校园"
-    var body := "已暂停计时。回到主菜单会结束本次游玩。\n照片保存在本机，其他活动记录只在本局保留。"
+    var body := "进度会自动保存到本机。菜单、地图和小游戏期间校园时间暂停。\nTab 打开手机，M 查看地图，J 查看早八。"
     if session.mode=="host":
         room = "双人房 · 你是房主"
         body = "本机 IPv4    " + "  /  ".join(local_ips.slice(0,3))+"\n同机可用 127.0.0.1  ·  UDP %d\n离开将关闭房间，打开菜单仍计时。" % Session.PORT
@@ -251,14 +297,14 @@ func settings_panel() -> void:
 func help_panel() -> void:
     mouse(true)
     ui.card("help","按键指南   /   电脑键鼠","逛校园，做点感兴趣的事",
-        "WASD 移动 · 鼠标或方向键转视角 · 滚轮调远近\nShift 跑步 · 空格跳跃 · E 互动 · F 交接 U 盘\nJ 查看早八 · M 选目的地 · Esc 返回或打开菜单",
+        "WASD 移动 · 鼠标或方向键转视角 · 滚轮调远近\nShift 跑步 · 空格跳跃 · E 互动 · F 交接 U 盘\nTab 手机 · J 早八 · M 地图 · 右键拉近 · Esc 菜单",
         [["help_back","知道了",1],["about","关于游戏与开源许可"]],"按住 R 跟随路线，松开停下。跑圈需要自己控制。F11 切换全屏。")
 
 func open_map() -> void:
     mouse(true)
     var l = session.lesson
     var enrolled: bool = session.my_id in l.members
-    ui.active_nav = "usb" if nav=="" and enrolled and not l.completed and life.active_gate<1 else nav_key
+    ui.active_nav = nav_key
     ui.map_screen(life.obtained,enrolled,l.completed)
     refresh()
 
@@ -283,47 +329,21 @@ func terminal() -> void:
     ui.card("console","3 号楼 101   /   讲台左侧","多媒体台",info,options)
 
 func interact() -> void:
-    var key := Places.nearest(player().position)
-    var l = session.lesson
-    if key=="":
-        ui.toast("靠近公共桌或活动点再按 E")
-        return
-    if key in ["usb","console","stage"]:
-        if key=="stage" and (nav=="stage" or l.completed or session.my_id not in l.members):
-            mouse(true)
-            life.open("stage")
-            return
-        if l.completed or session.my_id not in l.members:
-            activity_card()
-            return
-        if key=="usb":
-            if l.drive!=0:
-                activity_card()
-                return
-            if nav=="usb":
-                nav = ""
-            session.perform("take")
-        elif key=="console":
-            terminal()
-        else:
-            session.perform("present")
-    elif key=="market":
-        mouse(true)
-        ui.card("snap","后街夜市   /   纪念照","来一张校园照片？",
-            "选择相机角度，照片会保存在本机游戏相册。\n拍照不会上传或发送。摄影社成员可以完成采风。",
-            [["photo:self","拍一张人物合影",1],["photo:view","拍当前视角"],["back","先不拍"]])
-    elif key=="track" and life.active_gate>0:
-        ui.toast("沿着跑道经过所有标记 · 按 M 可退出跑圈")
-    else:
-        mouse(true)
-        life.open(key)
+    interactions.interact()
 
 func player():
     return session.people[session.my_id]
 
 func dispatch(code: String) -> void:
     audio.play("click")
+    if session.active and sim and interactions.command(code): return
     match code:
+        "continue":
+            restoring=true
+            session.start("solo")
+        "new_slot":
+            ui.card("new_slot","单人校园   /   重新开始","从第一天重新开始？",
+                "重新开始会替换本机的单人进度。已拍摄的照片会保留。",[["solo","重新开始",1],["back","保留进度"]])
         "solo","host":
             session.start(code)
         "join_form":
@@ -376,12 +396,14 @@ func dispatch(code: String) -> void:
         "join_lesson","leave":
             nav = ""
             if code=="join_lesson":
-                life.active_gate = -1
+                if life.active_gate>0: interactions.drop("track")
+                sim.quests.track("lesson")
             session.perform("join" if code=="join_lesson" else "leave")
             resume()
         "cancel_nav":
             nav = ""
-            life.active_gate = -1
+            if life.active_gate>0: interactions.drop("track")
+            sim.quests.track("lesson" if ui.screen=="activity" else "")
             resume()
         "restart_confirm":
             ui.card("confirm","早八   /   重来一次","让大家回到宿舍？",
@@ -395,7 +417,7 @@ func dispatch(code: String) -> void:
                 ui.toast("相册没有打开，可在游戏数据目录查看")
         "exit_confirm":
             ui.card("confirm","本次校园   /   离开","确定回到主菜单？",
-                "活动记录将清空。房主离开会同时关闭房间。", [["disconnect","回主菜单",1],["back","留下来"]])
+                "进度将自动保存到本机。" if session.mode=="solo" else "房主离开会关闭房间，联机进度只在本局保留。", [["disconnect","回主菜单",1],["back","留下来"]])
         _:
             var bits := code.split(":")
             if bits[0]=="do":
@@ -405,21 +427,26 @@ func dispatch(code: String) -> void:
                     if session.my_id not in session.lesson.members or session.lesson.completed:
                         activity_card()
                     else:
-                        dispatch("cancel_nav")
+                        sim.quests.track("lesson")
+                        nav=""
+                        resume()
                     return
-                nav = "" if bits[1]=="present" else bits[1]
-                if life.active_gate>=1 and nav!="track":
-                    life.active_gate = -1
+                var target:=bits[1]
+                if life.active_gate>=1 and target!="track":
+                    interactions.drop("track")
                     ui.toast("已结束本次跑圈")
+                nav="" if target=="present" else target
+                if target=="present": sim.quests.track("lesson")
+                elif target=="stage" and sim.quests.can_start("defense"):
+                    sim.quests.begin("defense")
+                elif target=="market" and sim.quests.active("club"):
+                    sim.quests.track("club")
                 resume()
             elif bits[0]=="act":
                 var result: String = life.respond(bits[1],bits[2])
                 match result:
-                    "fed":
-                        session.fed = true
-                        player().fatigue = 1.0
-                        audio.play("collect")
                     "run":
+                        sim.quests.begin("track")
                         nav = "track"
                         resume()
                     "retry":
@@ -468,9 +495,7 @@ func capture_photo(selfie: bool) -> void:
     for id in session.people:
         session.people[id].tag.visible = id!=session.my_id
     if ok:
-        life.photo_taken = true
-        if life.club_joined:
-            life.award("club")
+        sim.photo_saved()
         audio.play("collect")
         nav = ""
         ui.card("result","校园相册   /   后街夜市","照片已经保存",
@@ -480,7 +505,12 @@ func capture_photo(selfie: bool) -> void:
         ui.card("result","校园相册","暂时无法保存","检查磁盘空间或相册目录的写入权限。",[["back","返回"]])
 
 func _input(event: InputEvent) -> void:
+    if event is InputEventKey and not event.pressed: wait_for_release.erase(event.physical_keycode)
     if showing_photo:
+        return
+    if runner.active and not (event is InputEventKey and event.keycode==KEY_F11):
+        if focus: runner.active.handle(event)
+        get_viewport().set_input_as_handled()
         return
     if event is InputEventMouseButton and capture_requested and event.pressed:
         sync_mouse()
@@ -493,7 +523,9 @@ func _input(event: InputEvent) -> void:
         if event.keycode==KEY_ESCAPE:
             if ui.screen in ["menu"]:
                 return
-            if session.active and ui.screen=="":
+            if ui.screen=="phone" and phone.page!="home":
+                phone.open(self)
+            elif session.active and ui.screen=="":
                 pause_menu()
             elif ui.screen=="help":
                 dispatch("help_back")
@@ -506,7 +538,10 @@ func _input(event: InputEvent) -> void:
             get_viewport().set_input_as_handled()
             return
         if ui.screen!="":
-            if event.keycode==KEY_M and ui.screen=="map":
+            if event.keycode in [KEY_TAB,KEY_P] and ui.screen=="phone":
+                resume()
+                get_viewport().set_input_as_handled()
+            elif event.keycode==KEY_M and ui.screen=="map":
                 resume()
             elif event.keycode==KEY_J and ui.screen=="activity":
                 resume()
@@ -517,6 +552,9 @@ func _input(event: InputEvent) -> void:
         if not session.active:
             return
         match event.physical_keycode:
+            KEY_TAB,KEY_P:
+                phone.open(self)
+                get_viewport().set_input_as_handled()
             KEY_M: open_map()
             KEY_J: activity_card()
             KEY_E: interact()
@@ -546,13 +584,21 @@ func _input(event: InputEvent) -> void:
             desired_arm = minf(6.5,desired_arm+.4)
 
 func held(code: Key) -> float:
+    if wait_for_release.has(code): return 0.0
     return 1.0 if Input.is_physical_key_pressed(code) else 0.0
 
 func _physics_process(dt: float) -> void:
     if not session.active:
         return
-    if session.paused:
-        return
+    var exploring: bool=ui.screen=="" and focus and not showing_photo and runner.active==null
+    sim.tick(dt,exploring)
+    world.cycle.sync(session.clock.minute)
+    if sim.dirty or sim.elapsed>=12.0:
+        if sim.local(): save_game()
+        else:
+            sim.dirty=false
+            sim.elapsed=0
+    if session.paused or not exploring: return
     guiding = false
     if ui.screen=="" and focus and not showing_photo:
         yaw = wrapf(yaw+(held(KEY_LEFT)-held(KEY_RIGHT))*dt*2,-PI,PI)
@@ -591,25 +637,8 @@ func follow_route(dt: float) -> void:
 
 func follow(dt: float) -> void:
     var p = player()
-    var base: Vector3 = p.position + Vector3.UP*1.43
-    var axis := Basis.from_euler(Vector3(pitch,yaw,0.0))
-    var eye: Vector3 = axis.z
-    var cast := PhysicsRayQueryParameters3D.create(base,base+eye*desired_arm,1)
-    var hit := get_world_3d().direct_space_state.intersect_ray(cast)
-    var allowed := desired_arm
-    if not hit.is_empty():
-        allowed = maxf(.26,base.distance_to(hit.position)-.23)
-    arm = minf(allowed,lerpf(arm,allowed,minf(1.0,dt*10)))
-    p.model.visible = arm > .83
-    camera.position = base + eye * arm
-    camera.rotation = Vector3(pitch,yaw,0)
-    for id in session.people:
-        if id!=session.my_id:
-            var companion = session.people[id]
-            var dist := camera.position.distance_to(companion.tag.global_position)
-            companion.tag.pixel_size = minf(.01,dist*.00093)
-    var running: bool = p.speed>6.0
-    camera.fov = lerpf(camera.fov,69 if running else 65,dt*5 if dt<.2 else 1)
+    orbit.update(self,dt)
+    var running: bool=p.speed>6
     if p.speed>1.0 and p.position.y < .11:
         step_timer -= dt
         if step_timer<=0:
@@ -617,80 +646,8 @@ func follow(dt: float) -> void:
             step_timer = .259 if running else .375
 
 func refresh() -> void:
-    if not session.active or life==null:
-        return
-    var mine = player()
-    var loc := Places.plane(mine.position)
-    var other := Vector2.INF
-    for id in session.people:
-        if id!=session.my_id:
-            other = Places.plane(session.people[id].position)
-    var l = session.lesson
-    ui.clock.text = l.clock_text()
-    ui.area.text = Places.area(loc)
-    ui.stamina.size.x = maxf(.1,202*mine.fatigue)
-    ui.record_count.text = "早餐加成" if life.fed else "Shift 冲刺"
-    ui.status.text = "单人   ·   活动记录 %d / 8" % life.obtained.size()
-    if session.mode=="host":
-        ui.status.text = "房主 A   ·   2/2   ·   同学 B 已加入" if session.people.size()==2 else "房主 A   ·   1/2   ·   Esc 查看房间地址"
-    elif session.mode=="guest":
-        ui.status.text = "同学 B   ·   已连接房主"
-    var task: Array = l.goal(session.my_id)
-    nav_key = nav if nav!="" else task[0]
-    if life.active_gate>0:
-        nav_key = "gate"
-        nav_pos = Places.ROUTE[life.active_gate]
-        ui.origin.text = "体测   /   第 %d 个标记" % life.active_gate
-        ui.objective.text = "已经跑了 %.1f 秒" % life.lap_time
-        ui.secondary.text = "共 10 个标记 · M 换目标可退出"
-    elif nav!="":
-        nav_pos = Places.POINTS[nav][0]
-        ui.origin.text = "自选活动   /   导航中"
-        ui.objective.text = "前往 " + Places.POINTS[nav][1]
-        ui.secondary.text = "靠近后按 E   ·   M 可换目的地"
-    elif task[0]!="":
-        nav_pos = Places.POINTS[task[0]][0]
-        ui.origin.text = "早八   /   3 号教学楼 101"
-        ui.objective.text = task[1]
-        ui.secondary.text = "课件 %s   ·   投影 %s   ·   讲台 %d/%d" % [
-            "已插" if l.drive==-1 else ("待取" if l.drive==0 else ("在手" if l.drive==session.my_id else "队友")),
-            "就绪" if l.hdmi else ("待连" if l.powered else "待开"),
-            l.participants_here(session.positions()),l.members.size()]
-    else:
-        ui.origin.text = "自由探索   /   本次校园"
-        ui.objective.text = "下课去哪儿？" if l.completed else "班群有一条早八通知"
-        ui.secondary.text = "M 选活动   ·   已完成 %d 项" % life.obtained.size() if l.completed else "J 查看报名   ·   M 选其他活动"
-    if nav_key!="":
-        route.find(loc,nav_pos)
-        route.pin.visible = true
-        route.pin.position = Places.xyz(nav_pos,2.19+.09*sin(time*3.6))
-        ui.waypoint(nav_key,SHORT.get(nav_key,"目的地"),nav_pos,loc,yaw)
-    else:
-        route.clear()
-        ui.marker.visible = false
-    ui.mini.update_from(loc,yaw,other,nav_key,nav_pos,route.points)
-    if ui.large_map:
-        ui.large_map.update_from(loc,yaw,other,nav_key,nav_pos,route.points)
-    var key := Places.nearest(mine.position)
-    if key==nav_key and key!="":
-        ui.marker.visible = false
-    ui.nav_back.visible = nav_key!="" and life.active_gate<1 and key!=nav_key
-    ui.nav_hint.text = "沿路线行走中   ·   松开 R 停下" if guiding else "按住 R 沿路线走"
-    var hint_text: String = INTERACTIONS.get(key,"")
-    if key=="usb" and l.drive!=0:
-        hint_text = "查看早八进度"
-    if key in ["usb","console"] and (session.my_id not in l.members or l.completed):
-        hint_text = "查看班群通知"
-    if key=="stage" and (nav=="stage" or l.completed or session.my_id not in l.members):
-        hint_text = "参加课堂答辩"
-    if key=="track" and life.active_gate>0:
-        hint_text = ""
-    if hint_text!="":
-        hint_text = "E    "+hint_text
-    if l.drive==session.my_id and l.members.size()==2 and other.distance_to(loc)<2.75:
-        hint_text += "    F    交给队友"
-    ui.hint_at(hint_text)
-    world.update_props(l,life.active_gate)
+    if not session.active or life==null or runner.active: return
+    Hud.update(self)
 
 func _process(dt: float) -> void:
     time += dt
@@ -699,7 +656,7 @@ func _process(dt: float) -> void:
     if not session.active:
         menu_camera()
         return
-    if showing_photo:
+    if showing_photo or runner.active:
         return
     follow(dt)
     if ui.screen=="console":
